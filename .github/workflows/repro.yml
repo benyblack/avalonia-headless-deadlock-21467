@@ -1,0 +1,54 @@
+name: repro-21467
+
+# Reproduces the Avalonia.Headless.XUnit dispatcher deadlock on a real 2-vCPU
+# hosted runner (the environment where it actually bites). A green run proves
+# nothing; a red run uploads the hang dump as an artifact.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Show CPU count
+        shell: bash
+        run: |
+          echo "Logical CPUs: $(nproc 2>/dev/null || echo '?')"
+
+      - name: Loop suite under 2-core contention (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          REPRO_CASES: '1500'
+          REPRO_AWAITS: '32'
+        run: |
+          chmod +x ./repro-loop.sh
+          CORES=2 ITERATIONS=300 HANG_TIMEOUT=90s ./repro-loop.sh
+
+      - name: Loop suite under 2-core contention (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          REPRO_CASES: '1500'
+          REPRO_AWAITS: '32'
+        run: ./repro-loop.ps1 -Cores 2 -Iterations 300 -HangTimeout 90s
+
+      - name: Upload hang dumps
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hang-dumps-${{ matrix.os }}
+          path: '**/TestResults/**/*.dmp'
+          if-no-files-found: warn
